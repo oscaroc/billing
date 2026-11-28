@@ -14,11 +14,14 @@ export function validateInvoice(body:Record<string,unknown>) {
   if (discount>subtotal) throw new Error("Discount cannot exceed subtotal");
   const taxable=round(subtotal-discount); const tax=round(taxable*(taxRate/100)); const total=round(taxable+tax);
   const issueDate=validDate(body.issueDate); const dueDate=validDate(body.dueDate);
+  // Month the invoice bills for (YYYY-MM). Defaults to the issue month so no invoice is ever unstamped.
+  const billingPeriod=body.billingPeriod ? String(body.billingPeriod) : issueDate.slice(0,7);
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(billingPeriod)) throw new Error("Billing month is invalid");
   if (dueDate<issueDate) throw new Error("Due date cannot precede issue date");
   const currency=String(body.currency || "USD").toUpperCase(); if (!/^[A-Z]{3}$/.test(currency)) throw new Error("Currency is invalid");
   const contractId=typeof body.contractId==="string"?body.contractId:undefined;
   const contractItemIds=Array.isArray(body.contractItemIds)?body.contractItemIds.filter((id):id is string=>typeof id==="string"):[];
-  return {...body,customer:String(body.customer).trim(),billingEmail:String(body.billingEmail).trim(),billingAddress:String(body.billingAddress).trim(),lines,discount,taxRate,subtotal,tax,total,issueDate,dueDate,currency,contractId,contractItemIds};
+  return {...body,customer:String(body.customer).trim(),billingEmail:String(body.billingEmail).trim(),billingAddress:String(body.billingAddress).trim(),lines,discount,taxRate,subtotal,tax,total,issueDate,dueDate,billingPeriod,currency,contractId,contractItemIds};
 }
 
 function validDate(value:unknown){const text=String(value || "");if(!/^\d{4}-\d{2}-\d{2}$/.test(text)||Number.isNaN(Date.parse(`${text}T00:00:00Z`)))throw new Error("Invoice dates are invalid");return text;}

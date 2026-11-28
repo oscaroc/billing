@@ -24,3 +24,10 @@ test("rejects invalid invoice identity and dates",()=>{
   assert.throws(()=>validateInvoice({...valid,dueDate:"2026-08-23"}),/cannot precede/);
   assert.throws(()=>validateInvoice({...valid,currency:"US"}),/Currency is invalid/);
 });
+
+test("stamps a billing month, defaulting to the issue month",()=>{
+  assert.equal(validateInvoice(valid).billingPeriod,"2026-08");
+  assert.equal(validateInvoice({...valid,billingPeriod:"2026-07"}).billingPeriod,"2026-07");
+  assert.throws(()=>validateInvoice({...valid,billingPeriod:"2026-13"}),/Billing month is invalid/);
+  assert.throws(()=>validateInvoice({...valid,billingPeriod:"July"}),/Billing month is invalid/);
+});

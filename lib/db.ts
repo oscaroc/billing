@@ -75,6 +75,7 @@ export async function ensureSchema() {
       IF COL_LENGTH('dbo.BillingInvoices','IssuedAt') IS NULL ALTER TABLE dbo.BillingInvoices ADD IssuedAt datetime2 NULL;
       IF COL_LENGTH('dbo.BillingInvoices','SentAt') IS NULL ALTER TABLE dbo.BillingInvoices ADD SentAt datetime2 NULL;
       IF COL_LENGTH('dbo.BillingInvoices','VoidReason') IS NULL ALTER TABLE dbo.BillingInvoices ADD VoidReason nvarchar(500) NULL;
+      IF COL_LENGTH('dbo.BillingInvoices','BillingPeriod') IS NULL ALTER TABLE dbo.BillingInvoices ADD BillingPeriod char(7) NULL;
       IF OBJECT_ID('dbo.BillingInvoiceLines','U') IS NULL CREATE TABLE dbo.BillingInvoiceLines (Id bigint IDENTITY(1,1) PRIMARY KEY,InvoiceNumber nvarchar(40) NOT NULL,Position int NOT NULL,Description nvarchar(500) NOT NULL,Quantity decimal(19,4) NOT NULL,Rate decimal(19,4) NOT NULL,Amount decimal(19,2) NOT NULL,CONSTRAINT FK_BillingInvoiceLines_Invoices FOREIGN KEY(InvoiceNumber) REFERENCES dbo.BillingInvoices(InvoiceNumber) ON DELETE CASCADE);
       IF COL_LENGTH('dbo.BillingPayments','ReversedAt') IS NULL ALTER TABLE dbo.BillingPayments ADD ReversedAt datetime2 NULL;
       IF COL_LENGTH('dbo.BillingPayments','ReversalReason') IS NULL ALTER TABLE dbo.BillingPayments ADD ReversalReason nvarchar(500) NULL;
@@ -103,7 +104,8 @@ export async function ensureSchema() {
       `);
       // Keep this in a separate batch: SQL Server compiles index column references
       // before an ALTER TABLE earlier in the same batch has executed.
-      await pool.request().query(`IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='UX_BillingPayments_IdempotencyKey' AND object_id=OBJECT_ID('dbo.BillingPayments')) CREATE UNIQUE INDEX UX_BillingPayments_IdempotencyKey ON dbo.BillingPayments(IdempotencyKey) WHERE IdempotencyKey IS NOT NULL;`);
+      await pool.request().query(`IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='UX_BillingPayments_IdempotencyKey' AND object_id=OBJECT_ID('dbo.BillingPayments')) CREATE UNIQUE INDEX UX_BillingPayments_IdempotencyKey ON dbo.BillingPayments(IdempotencyKey) WHERE IdempotencyKey IS NOT NULL;
+      UPDATE dbo.BillingInvoices SET BillingPeriod=CONVERT(char(7),IssueDate,126) WHERE BillingPeriod IS NULL;`);
     }
     if (process.env.PROVISION_BILLING_USER === "1") {
       const targetName = process.env.PROVISION_BILLING_USER_NAME || "nivora-billing-prod-id";
