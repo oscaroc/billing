@@ -11,11 +11,11 @@ export async function GET(request:Request) {
     const result = await pool.request().query(`
       SELECT Currency,
         COALESCE(SUM(CASE WHEN Status NOT IN ('Paid','Voided') THEN Balance ELSE 0 END),0) AS Outstanding,
-        COALESCE(SUM(CASE WHEN Status NOT IN ('Paid','Voided') AND DueDate < CAST(GETUTCDATE() AS date) THEN Balance ELSE 0 END),0) AS Overdue
+        COALESCE(SUM(CASE WHEN Status NOT IN ('Draft','Paid','Voided') AND Balance>0 AND DueDate < CAST(GETUTCDATE() AS date) THEN Balance ELSE 0 END),0) AS Overdue
       FROM dbo.BillingInvoices GROUP BY Currency;
 
       SELECT COUNT(CASE WHEN Status NOT IN ('Paid','Voided') THEN 1 END) AS OpenInvoices,
-        COUNT(CASE WHEN Status NOT IN ('Paid','Voided') AND DueDate < CAST(GETUTCDATE() AS date) THEN 1 END) AS OverdueInvoices
+        COUNT(CASE WHEN Status NOT IN ('Draft','Paid','Voided') AND Balance>0 AND DueDate < CAST(GETUTCDATE() AS date) THEN 1 END) AS OverdueInvoices
       FROM dbo.BillingInvoices;
 
       SELECT i.Currency,COALESCE(SUM(p.Amount),0) AS Collected,COUNT(*) AS PaymentCount
@@ -29,7 +29,7 @@ export async function GET(request:Request) {
       SELECT TOP 3 InvoiceNumber,CustomerName,DueDate,Balance,Currency,
         DATEDIFF(day,DueDate,CAST(GETUTCDATE() AS date)) AS DaysOverdue
       FROM dbo.BillingInvoices
-      WHERE Status NOT IN ('Paid','Voided') AND DueDate < CAST(GETUTCDATE() AS date)
+      WHERE Status NOT IN ('Draft','Paid','Voided') AND Balance>0 AND DueDate < CAST(GETUTCDATE() AS date)
       ORDER BY DueDate;
 
       SELECT TOP 3 c.LegalName,bc.RenewalDate AS RenewalDate

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { validateInvoice } from "../lib/billing.ts";
+import { validateInvoice, isOverdue } from "../lib/billing.ts";
 
 const valid={customer:"Acme, Inc.",billingEmail:"billing@acme.test",billingAddress:"1 Main St",issueDate:"2026-08-24",dueDate:"2026-09-23",currency:"cad",discount:50,taxRate:5,lines:[{description:"Nivora monthly",quantity:2,rate:100}]};
 
@@ -30,4 +30,13 @@ test("stamps a billing month, defaulting to the issue month",()=>{
   assert.equal(validateInvoice({...valid,billingPeriod:"2026-07"}).billingPeriod,"2026-07");
   assert.throws(()=>validateInvoice({...valid,billingPeriod:"2026-13"}),/Billing month is invalid/);
   assert.throws(()=>validateInvoice({...valid,billingPeriod:"July"}),/Billing month is invalid/);
+});
+
+test("derives overdue from due date and balance, not stored status",()=>{
+  const today="2026-11-28";
+  assert.equal(isOverdue("Sent",500,"2026-10-16T00:00:00.000Z",today),true);
+  assert.equal(isOverdue("Partially Paid",10,"2026-11-27",today),true);
+  assert.equal(isOverdue("Sent",500,"2026-11-28",today),false);
+  assert.equal(isOverdue("Sent",0,"2026-10-16",today),false);
+  for(const status of ["Draft","Paid","Voided"]) assert.equal(isOverdue(status,500,"2026-10-16",today),false);
 });

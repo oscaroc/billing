@@ -26,3 +26,6 @@ export function validateInvoice(body:Record<string,unknown>) {
 
 function validDate(value:unknown){const text=String(value || "");if(!/^\d{4}-\d{2}-\d{2}$/.test(text)||Number.isNaN(Date.parse(`${text}T00:00:00Z`)))throw new Error("Invoice dates are invalid");return text;}
 function round(value:number){return Math.round((value+Number.EPSILON)*100)/100;}
+
+// Overdue is derived, never stored. Same rule as the dashboard query in app/api/dashboard/route.ts.
+export function isOverdue(status:string,balance:number,dueDate:string,today=new Date().toISOString().slice(0,10)){return !["Draft","Paid","Voided"].includes(status)&&balance>0&&String(dueDate).slice(0,10)<today;}
