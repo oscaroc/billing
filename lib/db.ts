@@ -10,12 +10,16 @@ export async function getPool() {
     // connection and the credential refreshes on expiry. Fetching one token
     // here pinned the pool to a ~1h token, after which every new connection
     // failed with ELOGIN until the container restarted.
-    const credential = new ManagedIdentityCredential(process.env.AZURE_CLIENT_ID ? { clientId: process.env.AZURE_CLIENT_ID } : undefined);
+    // SQL_USER is for the local/CI e2e SQL Server container only; prod never
+    // sets it and always authenticates with the managed identity.
+    const local = Boolean(process.env.SQL_USER);
+    const credential = local ? null : new ManagedIdentityCredential(process.env.AZURE_CLIENT_ID ? { clientId: process.env.AZURE_CLIENT_ID } : undefined);
     poolPromise = new sql.ConnectionPool({
       server: process.env.SQL_SERVER || "nivora-prod-sql2.database.windows.net",
+      port: Number(process.env.SQL_PORT || 1433),
       database: process.env.SQL_DATABASE || "nivora",
-      authentication: { type: "token-credential", options: { credential } },
-      options: { encrypt: true, trustServerCertificate: false, connectTimeout: 30000 },
+      authentication: local ? { type: "default", options: { userName: process.env.SQL_USER!, password: process.env.SQL_PASSWORD || "" } } : { type: "token-credential", options: { credential: credential! } },
+      options: { encrypt: true, trustServerCertificate: local, connectTimeout: 30000 },
       pool: { max: 10, min: 0, idleTimeoutMillis: 30000 },
     }).connect().catch((error) => { poolPromise = null; throw error; });
   }
