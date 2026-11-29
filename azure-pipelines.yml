@@ -1,0 +1,103 @@
+# Nivora Billing CI/CD (Azure DevOps: nivoranorth / Nivora Billing).
+# main: verify + e2e, then deploy to prod after approval on the
+# nivora-billing-prod environment. Other branches/PRs: verify + e2e only
+# (PR validation comes from a branch policy on main pointing at this pipeline).
+trigger:
+  branches:
+    include: [main]
+
+variables:
+  NODE_VERSION: "22.x"
+  npm_config_cache: $(Pipeline.Workspace)/.npm
+  AZURE_SUBSCRIPTION_ID: 3ba1c493-d37d-4015-b053-06798fdab20c # Nivora Hub Subscription
+  RESOURCE_GROUP: rg-nivora-prod
+  ACR_NAME: nivoraprodacr
+  APP_NAME: nivora-billing-prod-app
+
+resources:
+  containers:
+    - container: mssql
+      image: mcr.microsoft.com/mssql/server:2022-latest
+      ports: ["14333:1433"]
+      env:
+        ACCEPT_EULA: "Y"
+        MSSQL_SA_PASSWORD: E2e-Local-Only-1 # throwaway container, test-only
+
+stages:
+  - stage: Verify
+    jobs:
+      - job: verify
+        pool: { vmImage: ubuntu-latest }
+        steps:
+          - task: NodeTool@0
+            inputs: { versionSpec: $(NODE_VERSION) }
+          - task: Cache@2
+            inputs:
+              key: 'npm | "$(Agent.OS)" | package-lock.json'
+              path: $(npm_config_cache)
+          - script: npm ci
+          - script: npm run lint
+          - script: npm test
+          - script: npm audit --audit-level=high
+
+  - stage: E2E
+    dependsOn: []
+    jobs:
+      - job: e2e
+        pool: { vmImage: ubuntu-latest }
+        services:
+          mssql: mssql
+        steps:
+          - task: NodeTool@0
+            inputs: { versionSpec: $(NODE_VERSION) }
+          - task: Cache@2
+            inputs:
+              key: 'npm | "$(Agent.OS)" | package-lock.json'
+              path: $(npm_config_cache)
+          - script: npm ci
+          - script: npx playwright install --with-deps chromium
+          - script: npm run test:e2e
+            env: { CI: "true" }
+          - publish: playwright-report
+            artifact: playwright-report
+            condition: failed()
+
+  - stage: Deploy
+    dependsOn: [Verify, E2E]
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+      - deployment: prod
+        pool: { vmImage: ubuntu-latest }
+        environment: nivora-billing-prod # add an Approvals check on this environment
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+                - task: AzureCLI@2
+                  displayName: Build image, deploy bicep, wait for healthy revision
+                  inputs:
+                    azureSubscription: nivora-billing-prod-arm # workload identity federation service connection
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      set -euo pipefail
+                      az account set --subscription "$AZURE_SUBSCRIPTION_ID"
+                      TAG="$(date -u +%Y%m%d-%H%M%S)-$(git rev-parse --short HEAD)"
+                      echo "Image tag: $TAG"
+                      az acr build --registry "$ACR_NAME" --image "nivora-billing:$TAG" .
+                      az deployment group create --resource-group "$RESOURCE_GROUP" --name azure-container-app \
+                        --template-file azure-container-app.bicep --parameters imageTag="$TAG"
+                      REV=$(az containerapp show -g "$RESOURCE_GROUP" -n "$APP_NAME" --query properties.latestRevisionName -o tsv)
+                      echo "Waiting for $REV"
+                      # The previous revision keeps serving until this one is healthy; fail the run if it never is.
+                      for i in $(seq 1 40); do
+                        STATE=$(az containerapp revision show -g "$RESOURCE_GROUP" -n "$APP_NAME" --revision "$REV" --query "[properties.runningState,properties.healthState]" -o tsv | tr '\t' ' ')
+                        echo "$i $STATE"
+                        case "$STATE" in
+                          Running*Healthy*) echo "Deployed $REV"; exit 0 ;;
+                          *Failed*|*Unhealthy*) az containerapp logs show -g "$RESOURCE_GROUP" -n "$APP_NAME" --revision "$REV" --tail 50 --format text || true; exit 1 ;;
+                        esac
+                        sleep 15
+                      done
+                      echo "Timed out waiting for $REV"; exit 1

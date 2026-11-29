@@ -8,5 +8,5 @@ docker run -d --name billing-e2e-sql --platform linux/amd64 -e ACCEPT_EULA=Y -e 
 npm run test:e2e
 ```
 
-Each run drops and recreates the `billing_e2e` database. CI runs the same
-suite against a SQL Server service container (`.github/workflows/ci.yml`).
+Each run drops and recreates the `billing_e2e` database. Azure Pipelines runs the
+same suite against a SQL Server service container (`azure-pipelines.yml`, E2E stage).

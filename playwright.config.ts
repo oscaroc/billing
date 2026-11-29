@@ -21,7 +21,7 @@ export default defineConfig({
   testDir: "e2e",
   workers: 1,
   timeout: 60_000,
-  reporter: process.env.CI ? [["github"], ["html", { open: "never" }]] : "list",
+  reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   use: { baseURL: `http://localhost:${port}`, extraHTTPHeaders: { "x-ms-client-principal": principal }, trace: "retain-on-failure" },
   webServer: {
     command: `node e2e/reset-db.mjs && npx next start -p ${port}`,
