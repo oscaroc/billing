@@ -1,0 +1,89 @@
+# Nivora Billing CI/CD. PRs and pushes: verify + e2e. main: then deploy to prod
+# (Container App nivora-billing-prod-app) once both pass. Azure login is OIDC
+# against the Entra app nivora-billing-prod-ado; no secrets are stored.
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm audit --audit-level=high
+  e2e:
+    runs-on: ubuntu-latest
+    services:
+      sql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: E2e-Local-Only-1
+        ports: ["14333:1433"]
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P E2e-Local-Only-1 -Q 'SELECT 1'"
+          --health-interval 10s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: playwright-report/
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [verify, e2e]
+    runs-on: ubuntu-latest
+    concurrency: { group: prod-deploy, cancel-in-progress: false }
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RESOURCE_GROUP: rg-nivora-prod
+      ACR_NAME: nivoraprodacr
+      APP_NAME: nivora-billing-prod-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: 3054f40a-909a-4ed3-a02f-d5cb9d638d79 # nivora-billing-prod-ado
+          tenant-id: 945e199c-301a-4e37-a6a1-12be69e18631
+          subscription-id: 3ba1c493-d37d-4015-b053-06798fdab20c # Nivora Hub Subscription
+      - name: Build image, deploy bicep, wait for healthy revision
+        run: |
+          set -euo pipefail
+          TAG="$(date -u +%Y%m%d-%H%M%S)-$(git rev-parse --short HEAD)"
+          echo "Image tag: $TAG"
+          az acr build --registry "$ACR_NAME" --image "nivora-billing:$TAG" .
+          az deployment group create --resource-group "$RESOURCE_GROUP" --name azure-container-app \
+            --template-file azure-container-app.bicep --parameters imageTag="$TAG"
+          REV=$(az containerapp show -g "$RESOURCE_GROUP" -n "$APP_NAME" --query properties.latestRevisionName -o tsv)
+          echo "Waiting for $REV"
+          # The previous revision keeps serving until this one is healthy; fail the run if it never is.
+          for i in $(seq 1 40); do
+            STATE=$(az containerapp revision show -g "$RESOURCE_GROUP" -n "$APP_NAME" --revision "$REV" --query "[properties.runningState,properties.healthState]" -o tsv | tr '\t' ' ')
+            echo "$i $STATE"
+            case "$STATE" in
+              Running*Healthy*) echo "Deployed $REV"; exit 0 ;;
+              *Failed*|*Unhealthy*) az containerapp logs show -g "$RESOURCE_GROUP" -n "$APP_NAME" --revision "$REV" --tail 50 --format text || true; exit 1 ;;
+            esac
+            sleep 15
+          done
+          echo "Timed out waiting for $REV"; exit 1
